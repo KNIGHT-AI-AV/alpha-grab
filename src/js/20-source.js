@@ -30,30 +30,40 @@ class AGError extends Error {
   }
 }
 
-function proxied(url){
-  if (!S.opts.useProxy) return null;
-  /* An empty field with the box ticked used to mean "no proxy at all": the
-     control sat there switched on and did nothing, and the failure that came
-     back was the byte-identical CORS error you got without it. Someone
-     following the tool's own advice to "switch on a CORS proxy" therefore had
-     no way to tell the box from a lie.
-
-     A ticked box now always routes somewhere. With nothing typed it uses the
-     relay we run, which is what the field is pre-filled with anyway. */
-  return throughRelay(((S.opts.proxy || '').trim()) || AG.RELAY, url);
+function configuredRelay(value){
+  const template = typeof value === 'string' ? value.trim() : '';
+  try {
+    const probe = new URL(template.replace('{url}', encodeURIComponent('https://source.invalid/')));
+    const host = probe.hostname.toLowerCase().replace(/\.$/, '');
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(host);
+    if (host === 'relay-production-057e.up.railway.app' || probe.username || probe.password || probe.hash)
+      return null;
+    if (probe.protocol !== 'https:' && !(probe.protocol === 'http:' && loopback)) return null;
+    return { template, origin: probe.origin };
+  } catch (_) { return null; }
 }
 
-/* Two shapes of proxy address in the wild: a template carrying `{url}`, and a
-   bare prefix the target is appended to. Our own relay is the FIRST shape
-   (`…/p/{url}`), so appending to it produced `…/p/{url}/https://…` — a literal
-   `{url}` path segment, which the relay answered 400 to. That is how the repair
-   path came to fail silently on every font while the relay itself was serving
-   those exact URLs at 200. One helper now, used by both callers. */
-function throughRelay(p, url){
-  if (!p) return null;
-  return p.includes('{url}')
-    ? p.replace('{url}', encodeURIComponent(url))
-    : p.replace(/\/?$/, '/') + url;
+/* Existing relays accept either an encoded {url} or a URL appended to a prefix. */
+function proxied(url){
+  const relay = S.opts.useProxy && configuredRelay(S.opts.proxy);
+  if (!relay) return null;
+  try {
+    const source = new URL(url);
+    if (!/^https?:$/.test(source.protocol) || source.username || source.password || source.origin === relay.origin)
+      return null;
+    source.hash = '';
+    const target = relay.template.includes('{url}')
+      ? relay.template.replace('{url}', encodeURIComponent(source.href))
+      : relay.template.replace(/\/?$/, '/') + source.href;
+    const endpoint = new URL(target);
+    return endpoint.origin === relay.origin && !endpoint.username && !endpoint.password ? endpoint.href : null;
+  } catch (_) { return null; }
+}
+
+function fetchRelay(url, opts){
+  return fetch(url, {
+    ...opts, mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error'
+  });
 }
 
 /* Is the host reachable at all? An opaque no-cors response proves the server
@@ -62,7 +72,7 @@ function throughRelay(p, url){
    a browser", and they need completely different fixes. */
 async function diagnose(url){
   try {
-    await fetch(url, { mode: 'no-cors', cache: 'no-store' });
+    await fetch(url, { mode: 'no-cors', credentials: 'omit', cache: 'no-store' });
     return 'cors';
   } catch (_) {
     return navigator.onLine === false ? 'offline' : 'unreachable';
@@ -70,34 +80,26 @@ async function diagnose(url){
 }
 
 async function fetchWithFallback(url){
-  const attempts = [];
-  const direct = async u => {
-    const r = await fetch(u, { mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow' });
-    if (!r.ok) throw new AGError(`Server said ${r.status}`, `<code>${r.status} ${r.statusText || ''}</code> for that URL.`);
-    return r;
-  };
-  try { return { res: await direct(url), via: 'direct' }; }
-  catch (e) { attempts.push(e); }
+  let directError;
+  try {
+    const r = await fetch(url, { mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow' });
+    if (!r.ok) throw new AGError(`Server said ${r.status}`, `<code>${r.status} ${XESC(r.statusText)}</code> for that URL.`);
+    return { res: r, via: 'direct' };
+  } catch (e) { directError = e; }
 
   const px = proxied(url);
   if (px) {
-    try { return { res: await direct(px), via: 'proxy' }; }
-    catch (e) { attempts.push(e); }
-  } else if (AG.RELAY) {
-    /* The relay used to be OPT-IN, and that made the tool fail on the exact
-       job it exists for. Measured end to end against the deployed site: paste
-       a Flowics viewer link, press Go live, and nothing happens — the direct
-       fetch is refused by CORS, the relay is never tried because a checkbox in
-       a panel the operator never opens is unticked, and the loop the whole
-       product is built around never starts.
-
-       The host's refusal is not a decision the operator made and not one they
-       can act on. Try the relay, then TELL them it happened — automatic is
-       right, silent is not. */
-    try { return { res: await direct(throughRelay(AG.RELAY, url)), via: 'relay-auto' }; }
-    catch (e) { attempts.push(e); }
+    try {
+      const r = await fetchRelay(px);
+      if (r.ok) return { res: r, via: 'proxy' };
+    } catch (_) {}
+    if (!(directError instanceof AGError))
+      throw new AGError('Your relay could not load this source',
+        'Check that your relay serves the image and allows this page to read it. The relay must return the image directly.',
+        'Review your relay settings or open a local file.', 'relay');
   }
 
+  if (directError instanceof AGError) throw directError;
   const why = await diagnose(url);
   if (why === 'offline')
     throw new AGError('You are offline', 'The browser reports no network connection.');
@@ -105,9 +107,8 @@ async function fetchWithFallback(url){
     throw new AGError('Could not reach that URL',
       'No response from the server — check the address, or that the host is up.');
   throw new AGError('Blocked by CORS',
-    'The server answered, but it does not send <code>Access-Control-Allow-Origin</code>, so the browser will not let this page read the pixels. ' +
-    'That is the host’s choice and nothing here can change it — it is not a fault in this tool.',
-    'Press <b>Use the relay</b> below to fetch it through a small server we run, or drag the file in instead.',
+    'The server answered, but it did not grant this page permission to read the response.',
+    'Open a local file, or configure your own relay for image URLs.',
     'relay');
 }
 
@@ -116,24 +117,39 @@ async function fetchWithFallback(url){
 async function loadFromUrl(raw){
   const url = normalizeUrl(raw);
   const { res, via } = await fetchWithFallback(url);
-  if (via === 'relay-auto' && !S.opts.useProxy) {
-    /* Leave the control agreeing with reality. Every download in the loop
-       re-fetches, and without this each one would spend a doomed direct
-       request first — on a live show that latency is real. */
-    S.opts.useProxy = true;
-    try { saveOpts(); } catch (_) {}
-    try { if (typeof syncControls === 'function') syncControls(); } catch (_) {}
-    toast('Fetched through the relay',
-      'That host does not allow a browser on another site to read it, so this went through ' +
-      'a small server we run. Nothing else changes — the graphic is live and the download is ' +
-      'still a full alpha frame. You can switch it off under <b>Full controls</b>.', 'ok', 9000);
-  }
   const ct = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-  const buf = await res.arrayBuffer();
-  const src = await classify(buf, ct, url);
+  const buf = await (via === 'proxy' ? readRelayImage(res) : res.arrayBuffer());
+  const src = await classify(buf, ct, url, false, via !== 'proxy');
   src.via = via;
   src.hash = bytesHash(buf);
   return src;
+}
+
+/* Keep unexpected relay bodies bounded before the decoder sees them. */
+async function readRelayImage(response){
+  const limit = 16 * 1024 * 1024;
+  const tooLarge = () => new AGError('Relay image is too large', 'The relay response exceeds 16 MiB. Open the file locally.');
+  if (Number(response.headers.get('content-length')) > limit) {
+    await response.body?.cancel();
+    throw tooLarge();
+  }
+  if (!response.body) return new ArrayBuffer(0);
+  const reader = response.body.getReader();
+  const chunks = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > limit) {
+        await reader.cancel();
+        throw tooLarge();
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  return new Blob(chunks).arrayBuffer();
 }
 
 /* A fingerprint of exactly what the server just sent. Used to answer one
@@ -178,11 +194,14 @@ function sniff(buf){
   return null;
 }
 
-async function classify(buf, ct, urlOrName, isFile){
+async function classify(buf, ct, urlOrName, isFile, allowHtml = true){
   const magic = sniff(buf);
   const head  = new TextDecoder('utf-8', { fatal: false }).decode(buf.slice(0, 1200)).trim();
   const looksSvg  = /^(<\?xml|<!--|<svg)/i.test(head) && /<svg[\s>]/i.test(head);
   const looksHtml = /^<!doctype html|^<html[\s>]|<head[\s>]|<body[\s>]/i.test(head);
+  if (!allowHtml && !magic && (looksHtml || /html/.test(ct)))
+    throw new AGError('Relayed HTML cannot be opened',
+      'Your relay can supply image files. Open a trusted HTML template as a local file or from a source with CORS enabled.');
   const name = slugName(urlOrName);
   const base = { name, url: isFile ? '' : urlOrName, bytes: buf.byteLength, mime: magic || ct || '' };
 
@@ -197,17 +216,17 @@ async function classify(buf, ct, urlOrName, isFile){
     let bmp;
     try { bmp = await createImageBitmap(blob); }
     catch (e) {
-      if (looksHtml) return htmlSource(buf, base, urlOrName);
+      if (allowHtml && looksHtml) return htmlSource(buf, base, urlOrName);
       throw new AGError('That file would not decode',
         'The bytes arrived but the browser could not read them as an image. It may be a format this browser lacks (AVIF/JXL on older builds), or the URL returned an error page.');
     }
     return Object.assign(base, { kind:'raster', bitmap:bmp, w:bmp.width, h:bmp.height, blob });
   }
 
-  if (looksHtml || /html/.test(ct)) return htmlSource(buf, base, urlOrName);
+  if (allowHtml && (looksHtml || /html/.test(ct))) return htmlSource(buf, base, urlOrName);
 
   throw new AGError('Unrecognised content',
-    `The server returned <code>${ct || 'no content-type'}</code> and the bytes are not an image, an SVG or an HTML page.`);
+    `The server returned <code>${XESC(ct || 'no content-type')}</code> and the bytes are not an image, an SVG or an HTML page.`);
 }
 
 function htmlSource(buf, base, url){
@@ -298,33 +317,14 @@ async function captureDom(src, settleMs, onNote){
   }
 }
 
-/* Fetch a SUBRESOURCE, repairing a CORS refusal through the relay.
-
-   This is not the same decision as the relay checkbox. That box says how to
-   fetch the page the user typed; this is about a font or an image the page
-   itself pulls from a CDN, which the user never chose and cannot see. Brand
-   typefaces are the common case: a foundry CDN serves the page's CSS with
-   `Access-Control-Allow-Origin` and the .woff2 beside it WITHOUT one, so the
-   face reads fine on screen and cannot be embedded — the export silently drops
-   to a system fallback, which on air is a wrong-looking graphic rather than an
-   obviously broken one.
-
-   Direct is always tried first (faster, and it is most of the time enough).
-   The relay is only ever a repair for something already lost, so a user who
-   left the box unticked still gets nothing routed that would have worked. */
+/* Resource repairs follow the same explicit relay setting as a source image. */
 async function fetchAsset(url, opts){
-  const via = proxied(url);
-  const tries = via ? [via, url] : [url];
   let last = null;
-  for (const u of tries) {
-    try { const r = await fetch(u, opts); if (r.ok) return r; last = r; } catch (e) { last = null; }
-  }
-  /* Nothing direct worked. If the relay was not already in the list, it is
-     worth one attempt — it reads the bytes server-side, where CORS does not
-     apply at all. */
-  if (!via && AG.RELAY) {
+  try { last = await fetch(url, opts); if (last.ok) return last; } catch (_) {}
+  const via = proxied(url);
+  if (via) {
     try {
-      const r = await fetch(throughRelay(AG.RELAY, url), opts);
+      const r = await fetchRelay(via, opts);
       if (r.ok) return r;
     } catch (_) {}
   }
@@ -500,15 +500,10 @@ async function collectFontFaces(doc, baseUrl, note){
     let rules = null;
     try { rules = sheet.cssRules; }
     catch (_) {
-      /* Cross-origin: the browser hides the RULES, but the bytes are still
-         fetchable — and through the relay they are fetchable even from a host
-         that sends no CORS header at all. Giving up here meant a broadcast
-         graphic exported in a system fallback instead of its brand typeface,
-         which on air is a defect rather than a cosmetic difference. */
+      /* Cross-origin stylesheets may still allow a direct fetch of the CSS. */
       const href = sheet.href;
-      const via  = href ? (proxied(href) || href) : null;
       let recovered = 0;
-      if (via) {
+      if (href) {
         try {
           const r = await fetchAsset(href, { mode:'cors', credentials:'omit', cache:'no-store' });
           if (r && r.ok) {

@@ -18,13 +18,6 @@ const AG = window.AG = {
   SEQ_PAD: 3,             // clip numbering: 001, 002, ... up to SEQ_MAX
   SEQ_MAX: 999,
 
-  /* A relay we run, offered ONLY when a host refuses to share its pixels and
-     the visitor asks for it. Off by default: a relay sees every URL routed
-     through it, and "nothing is uploaded" has to keep being true for anyone
-     who never turns it on. It moves bytes; rendering, keying and encoding
-     still happen in the browser. */
-  RELAY: 'https://relay-production-057e.up.railway.app/p/{url}',
-
   /* Output formats offered in the export bar. */
   FORMATS: [
     { id:'png',  label:'PNG',  mime:'image/png',  ext:'png',  alpha:true,  note:'Lossless RGBA. The safe default everywhere.' },
@@ -160,7 +153,7 @@ function toast(title, msg, kind, ms){
   t.append(b);
   box.append(t);
   /* A toast that carries an ACTION must not expire. The CORS error's whole
-     value is the "Use the relay" button inside it — and on a 9-second timer that
+     value is the relay settings button inside it — and on a 9-second timer that
      button deleted itself while the message was still being read, leaving the
      diagnosis on screen and the fix gone. Reported as "still getting blocked by
      CORS" by someone who was looking at the answer.

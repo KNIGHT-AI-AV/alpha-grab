@@ -636,7 +636,7 @@ body.simple #toasts{bottom:calc(var(--simple-bar-h, 58px) + 14px)}
         </svg>
       </div>
       <h2>Paste the link to your graphic</h2>
-      <p>The output URL from your graphics system — Flowics, Singular, a CasparCG template, or any page at all — into the bar at the top, then press <b>Grab</b>.</p>
+      <p>Paste a CORS-enabled image or trusted HTML template URL into the bar at the top, then press <b>Grab</b>. You can also open a local file.</p>
     </div>
 
     <div class="intro-slide" data-slide="3">
@@ -646,11 +646,11 @@ body.simple #toasts{bottom:calc(var(--simple-bar-h, 58px) + 14px)}
           <rect x="14" y="20" width="4" height="70" fill="#e0464a"/>
           <text x="30" y="44" fill="#fff" font-size="12" font-weight="700" font-family="Helvetica,Arial">Blocked by CORS</text>
           <rect x="30" y="56" width="92" height="22" rx="6" fill="#ffb020"/>
-          <text x="41" y="71" fill="#0b0e12" font-size="11" font-weight="700" font-family="Helvetica,Arial">Use the relay</text>
+          <text x="41" y="71" fill="#0b0e12" font-size="11" font-weight="700" font-family="Helvetica,Arial">Relay settings</text>
         </svg>
       </div>
       <h2>If the host refuses, press one button</h2>
-      <p>Most graphics platforms will not let a browser read their pixels. That is their setting, not a fault here — so the error carries a <b>Use the relay</b> button that fetches it for you. Press it once and it is remembered.</p>
+      <p>If a host blocks the browser from reading an image, open a local file or use <b>Relay settings</b> to connect your own image relay.</p>
     </div>
 
     <div class="intro-slide" data-slide="4">
@@ -772,9 +772,9 @@ body.simple #toasts{bottom:calc(var(--simple-bar-h, 58px) + 14px)}
       </div>
 
       <div class="field">
-        <label class="check"><input type="checkbox" id="useProxy"> Fetch through a relay</label>
-        <input type="text" id="proxy" spellcheck="false" placeholder="uses the Knight relay — or paste your own https://proxy.example/{url}">
-        <p class="hint">Turn this on when a server refuses to share its pixels with a browser. Left blank it uses <b>the relay we run</b>, which is enough for Flowics, Singular and most graphics hosts. Paste your own to route it elsewhere — <code>{url}</code> is replaced with the encoded address. Anything routed through a relay is visible to whoever runs it.</p>
+        <label class="check"><input type="checkbox" id="useProxy"> Use my relay when a direct fetch fails</label>
+        <input type="text" id="proxy" spellcheck="false" aria-label="Relay URL" placeholder="https://proxy.example/{url}">
+        <p class="hint">Enter a relay you control and enable it for image URLs and template assets. <code>{url}</code> is replaced with the encoded address. The relay operator can see the full address sent to it.</p>
       </div>
 
       <div class="field" id="recentWrap" hidden>
@@ -1069,7 +1069,7 @@ body.simple #toasts{bottom:calc(var(--simple-bar-h, 58px) + 14px)}
     <div class="pbody">
       <dl class="kv">
         <dt>Version</dt><dd>0.7.0</dd>
-        <dt>Build</dt><dd>2026-09-14·adf81423</dd>
+        <dt>Build</dt><dd>2026-12-03·dfa11037</dd>
         <dt>Canvas limit</dt><dd id="ceilVal">—</dd>
         <dt>Network</dt><dd>fetch only</dd>
       </dl>
@@ -1096,7 +1096,7 @@ body.simple #toasts{bottom:calc(var(--simple-bar-h, 58px) + 14px)}
     <section>
       <h3>Honest limits — read this once</h3>
       <ul>
-        <li><b>CORS.</b> A browser may only read pixels a server agrees to share. If a host does not send <code>Access-Control-Allow-Origin</code>, AlphaGrab says so plainly instead of exporting an empty frame. Drop the file in, or route it through a proxy you run.</li>
+        <li><b>CORS.</b> A browser may only read pixels a server agrees to share. If a host blocks access, open a local file or use a relay you control for image URLs.</li>
         <li><b>HTML templates.</b> The page really runs — its scripts execute in a same-origin frame — and the settled DOM is then repainted as native SVG, so the frame is <i>vector</i> and scales to 8K without a single enlarged pixel. Boxes, gradients, borders, radii, opacity, images, inline SVG and text all survive with their layout intact. Box shadows, CSS filters, blend modes, clipping and rotate/scale transforms do not, and every one that is actually present is named in a warning rather than quietly dropped. Assets from servers without CORS cannot be embedded and are reported as missing. Anything painted after the settle delay is not in the frame.</li>
         <li><b>Upscaling.</b> Vectors and HTML are rendered natively at the size you ask for, so 8K is genuinely 8K. A bitmap enlarged past its own resolution is interpolation — AlphaGrab labels it rather than calling it detail.</li>
         <li><b>Canvas ceiling.</b> Browsers differ, and an over-sized canvas fails <i>silently</i> — it reads back empty. AlphaGrab writes and reads a probe pixel at start-up and shows the real ceiling in <b>About</b>.</li>
@@ -1140,22 +1140,12 @@ body.simple #toasts{bottom:calc(var(--simple-bar-h, 58px) + 14px)}
       </table>
     </section>
     <section>
-      <h3>Running your own proxy</h3>
-      <p>Anything routed through someone else's proxy is visible to whoever runs it. One file, no dependencies, on the machine you already trust:</p>
-      <pre><code>// cors-proxy.mjs — node cors-proxy.mjs   (then use http://localhost:8787/{url})
-import http from 'node:http';
-http.createServer(async (req, res) => {
-  const target = decodeURIComponent(req.url.slice(1));
-  res.setHeader('access-control-allow-origin', '*');
-  if (!/^https?:\/\//.test(target)) return res.end();
-  const up = await fetch(target);
-  res.setHeader('content-type', up.headers.get('content-type') || 'application/octet-stream');
-  res.end(Buffer.from(await up.arrayBuffer()));
-}).listen(8787);</code></pre>
+      <h3>Using your own relay</h3>
+      <p>Use a trusted HTTPS relay or a relay on this computer that returns the requested image directly and allows AlphaGrab through CORS. Open HTML templates directly from trusted sources or as local files.</p>
     </section>
     <section>
       <h3>Privacy</h3>
-      <p>There is no account and no server. Files never leave the machine — decoding, keying and encoding all happen in this tab. The only request AlphaGrab makes is for the URL you type. Save this page to disk and it keeps working with no network at all.</p>
+      <p>Decoding, keying and encoding happen in this tab. Local file processing works offline. URL sources and templates may request their own assets. A custom relay receives the source or asset address when enabled and needed.</p>
     </section>
   </div>
 </dialog>
@@ -1171,7 +1161,7 @@ http.createServer(async (req, res) => {
 
 const AG = window.AG = {
   VERSION: '0.7.0',
-  BUILD:   '2026-09-14·adf81423',
+  BUILD:   '2026-12-03·dfa11037',
 
   /* Advertised limits. tests/guard.mjs pins the marketing copy to these. */
   MAX_DIM: 8192,          // largest side offered by the UI (probe may allow more)
@@ -1182,13 +1172,6 @@ const AG = window.AG = {
   STEP_FPS: 25,           // frame size the transport steps by, in fps
   SEQ_PAD: 3,             // clip numbering: 001, 002, ... up to SEQ_MAX
   SEQ_MAX: 999,
-
-  /* A relay we run, offered ONLY when a host refuses to share its pixels and
-     the visitor asks for it. Off by default: a relay sees every URL routed
-     through it, and "nothing is uploaded" has to keep being true for anyone
-     who never turns it on. It moves bytes; rendering, keying and encoding
-     still happen in the browser. */
-  RELAY: 'https://relay-production-057e.up.railway.app/p/{url}',
 
   /* Output formats offered in the export bar. */
   FORMATS: [
@@ -1325,7 +1308,7 @@ function toast(title, msg, kind, ms){
   t.append(b);
   box.append(t);
   /* A toast that carries an ACTION must not expire. The CORS error's whole
-     value is the "Use the relay" button inside it — and on a 9-second timer that
+     value is the relay settings button inside it — and on a 9-second timer that
      button deleted itself while the message was still being read, leaving the
      diagnosis on screen and the fix gone. Reported as "still getting blocked by
      CORS" by someone who was looking at the answer.
@@ -1578,30 +1561,40 @@ class AGError extends Error {
   }
 }
 
-function proxied(url){
-  if (!S.opts.useProxy) return null;
-  /* An empty field with the box ticked used to mean "no proxy at all": the
-     control sat there switched on and did nothing, and the failure that came
-     back was the byte-identical CORS error you got without it. Someone
-     following the tool's own advice to "switch on a CORS proxy" therefore had
-     no way to tell the box from a lie.
-
-     A ticked box now always routes somewhere. With nothing typed it uses the
-     relay we run, which is what the field is pre-filled with anyway. */
-  return throughRelay(((S.opts.proxy || '').trim()) || AG.RELAY, url);
+function configuredRelay(value){
+  const template = typeof value === 'string' ? value.trim() : '';
+  try {
+    const probe = new URL(template.replace('{url}', encodeURIComponent('https://source.invalid/')));
+    const host = probe.hostname.toLowerCase().replace(/\.$/, '');
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(host);
+    if (host === 'relay-production-057e.up.railway.app' || probe.username || probe.password || probe.hash)
+      return null;
+    if (probe.protocol !== 'https:' && !(probe.protocol === 'http:' && loopback)) return null;
+    return { template, origin: probe.origin };
+  } catch (_) { return null; }
 }
 
-/* Two shapes of proxy address in the wild: a template carrying `{url}`, and a
-   bare prefix the target is appended to. Our own relay is the FIRST shape
-   (`…/p/{url}`), so appending to it produced `…/p/{url}/https://…` — a literal
-   `{url}` path segment, which the relay answered 400 to. That is how the repair
-   path came to fail silently on every font while the relay itself was serving
-   those exact URLs at 200. One helper now, used by both callers. */
-function throughRelay(p, url){
-  if (!p) return null;
-  return p.includes('{url}')
-    ? p.replace('{url}', encodeURIComponent(url))
-    : p.replace(/\/?$/, '/') + url;
+/* Existing relays accept either an encoded {url} or a URL appended to a prefix. */
+function proxied(url){
+  const relay = S.opts.useProxy && configuredRelay(S.opts.proxy);
+  if (!relay) return null;
+  try {
+    const source = new URL(url);
+    if (!/^https?:$/.test(source.protocol) || source.username || source.password || source.origin === relay.origin)
+      return null;
+    source.hash = '';
+    const target = relay.template.includes('{url}')
+      ? relay.template.replace('{url}', encodeURIComponent(source.href))
+      : relay.template.replace(/\/?$/, '/') + source.href;
+    const endpoint = new URL(target);
+    return endpoint.origin === relay.origin && !endpoint.username && !endpoint.password ? endpoint.href : null;
+  } catch (_) { return null; }
+}
+
+function fetchRelay(url, opts){
+  return fetch(url, {
+    ...opts, mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error'
+  });
 }
 
 /* Is the host reachable at all? An opaque no-cors response proves the server
@@ -1610,7 +1603,7 @@ function throughRelay(p, url){
    a browser", and they need completely different fixes. */
 async function diagnose(url){
   try {
-    await fetch(url, { mode: 'no-cors', cache: 'no-store' });
+    await fetch(url, { mode: 'no-cors', credentials: 'omit', cache: 'no-store' });
     return 'cors';
   } catch (_) {
     return navigator.onLine === false ? 'offline' : 'unreachable';
@@ -1618,34 +1611,26 @@ async function diagnose(url){
 }
 
 async function fetchWithFallback(url){
-  const attempts = [];
-  const direct = async u => {
-    const r = await fetch(u, { mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow' });
-    if (!r.ok) throw new AGError(`Server said ${r.status}`, `<code>${r.status} ${r.statusText || ''}</code> for that URL.`);
-    return r;
-  };
-  try { return { res: await direct(url), via: 'direct' }; }
-  catch (e) { attempts.push(e); }
+  let directError;
+  try {
+    const r = await fetch(url, { mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow' });
+    if (!r.ok) throw new AGError(`Server said ${r.status}`, `<code>${r.status} ${XESC(r.statusText)}</code> for that URL.`);
+    return { res: r, via: 'direct' };
+  } catch (e) { directError = e; }
 
   const px = proxied(url);
   if (px) {
-    try { return { res: await direct(px), via: 'proxy' }; }
-    catch (e) { attempts.push(e); }
-  } else if (AG.RELAY) {
-    /* The relay used to be OPT-IN, and that made the tool fail on the exact
-       job it exists for. Measured end to end against the deployed site: paste
-       a Flowics viewer link, press Go live, and nothing happens — the direct
-       fetch is refused by CORS, the relay is never tried because a checkbox in
-       a panel the operator never opens is unticked, and the loop the whole
-       product is built around never starts.
-
-       The host's refusal is not a decision the operator made and not one they
-       can act on. Try the relay, then TELL them it happened — automatic is
-       right, silent is not. */
-    try { return { res: await direct(throughRelay(AG.RELAY, url)), via: 'relay-auto' }; }
-    catch (e) { attempts.push(e); }
+    try {
+      const r = await fetchRelay(px);
+      if (r.ok) return { res: r, via: 'proxy' };
+    } catch (_) {}
+    if (!(directError instanceof AGError))
+      throw new AGError('Your relay could not load this source',
+        'Check that your relay serves the image and allows this page to read it. The relay must return the image directly.',
+        'Review your relay settings or open a local file.', 'relay');
   }
 
+  if (directError instanceof AGError) throw directError;
   const why = await diagnose(url);
   if (why === 'offline')
     throw new AGError('You are offline', 'The browser reports no network connection.');
@@ -1653,9 +1638,8 @@ async function fetchWithFallback(url){
     throw new AGError('Could not reach that URL',
       'No response from the server — check the address, or that the host is up.');
   throw new AGError('Blocked by CORS',
-    'The server answered, but it does not send <code>Access-Control-Allow-Origin</code>, so the browser will not let this page read the pixels. ' +
-    'That is the host’s choice and nothing here can change it — it is not a fault in this tool.',
-    'Press <b>Use the relay</b> below to fetch it through a small server we run, or drag the file in instead.',
+    'The server answered, but it did not grant this page permission to read the response.',
+    'Open a local file, or configure your own relay for image URLs.',
     'relay');
 }
 
@@ -1664,24 +1648,39 @@ async function fetchWithFallback(url){
 async function loadFromUrl(raw){
   const url = normalizeUrl(raw);
   const { res, via } = await fetchWithFallback(url);
-  if (via === 'relay-auto' && !S.opts.useProxy) {
-    /* Leave the control agreeing with reality. Every download in the loop
-       re-fetches, and without this each one would spend a doomed direct
-       request first — on a live show that latency is real. */
-    S.opts.useProxy = true;
-    try { saveOpts(); } catch (_) {}
-    try { if (typeof syncControls === 'function') syncControls(); } catch (_) {}
-    toast('Fetched through the relay',
-      'That host does not allow a browser on another site to read it, so this went through ' +
-      'a small server we run. Nothing else changes — the graphic is live and the download is ' +
-      'still a full alpha frame. You can switch it off under <b>Full controls</b>.', 'ok', 9000);
-  }
   const ct = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-  const buf = await res.arrayBuffer();
-  const src = await classify(buf, ct, url);
+  const buf = await (via === 'proxy' ? readRelayImage(res) : res.arrayBuffer());
+  const src = await classify(buf, ct, url, false, via !== 'proxy');
   src.via = via;
   src.hash = bytesHash(buf);
   return src;
+}
+
+/* Keep unexpected relay bodies bounded before the decoder sees them. */
+async function readRelayImage(response){
+  const limit = 16 * 1024 * 1024;
+  const tooLarge = () => new AGError('Relay image is too large', 'The relay response exceeds 16 MiB. Open the file locally.');
+  if (Number(response.headers.get('content-length')) > limit) {
+    await response.body?.cancel();
+    throw tooLarge();
+  }
+  if (!response.body) return new ArrayBuffer(0);
+  const reader = response.body.getReader();
+  const chunks = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > limit) {
+        await reader.cancel();
+        throw tooLarge();
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  return new Blob(chunks).arrayBuffer();
 }
 
 /* A fingerprint of exactly what the server just sent. Used to answer one
@@ -1726,11 +1725,14 @@ function sniff(buf){
   return null;
 }
 
-async function classify(buf, ct, urlOrName, isFile){
+async function classify(buf, ct, urlOrName, isFile, allowHtml = true){
   const magic = sniff(buf);
   const head  = new TextDecoder('utf-8', { fatal: false }).decode(buf.slice(0, 1200)).trim();
   const looksSvg  = /^(<\?xml|<!--|<svg)/i.test(head) && /<svg[\s>]/i.test(head);
   const looksHtml = /^<!doctype html|^<html[\s>]|<head[\s>]|<body[\s>]/i.test(head);
+  if (!allowHtml && !magic && (looksHtml || /html/.test(ct)))
+    throw new AGError('Relayed HTML cannot be opened',
+      'Your relay can supply image files. Open a trusted HTML template as a local file or from a source with CORS enabled.');
   const name = slugName(urlOrName);
   const base = { name, url: isFile ? '' : urlOrName, bytes: buf.byteLength, mime: magic || ct || '' };
 
@@ -1745,17 +1747,17 @@ async function classify(buf, ct, urlOrName, isFile){
     let bmp;
     try { bmp = await createImageBitmap(blob); }
     catch (e) {
-      if (looksHtml) return htmlSource(buf, base, urlOrName);
+      if (allowHtml && looksHtml) return htmlSource(buf, base, urlOrName);
       throw new AGError('That file would not decode',
         'The bytes arrived but the browser could not read them as an image. It may be a format this browser lacks (AVIF/JXL on older builds), or the URL returned an error page.');
     }
     return Object.assign(base, { kind:'raster', bitmap:bmp, w:bmp.width, h:bmp.height, blob });
   }
 
-  if (looksHtml || /html/.test(ct)) return htmlSource(buf, base, urlOrName);
+  if (allowHtml && (looksHtml || /html/.test(ct))) return htmlSource(buf, base, urlOrName);
 
   throw new AGError('Unrecognised content',
-    `The server returned <code>${ct || 'no content-type'}</code> and the bytes are not an image, an SVG or an HTML page.`);
+    `The server returned <code>${XESC(ct || 'no content-type')}</code> and the bytes are not an image, an SVG or an HTML page.`);
 }
 
 function htmlSource(buf, base, url){
@@ -1846,33 +1848,14 @@ async function captureDom(src, settleMs, onNote){
   }
 }
 
-/* Fetch a SUBRESOURCE, repairing a CORS refusal through the relay.
-
-   This is not the same decision as the relay checkbox. That box says how to
-   fetch the page the user typed; this is about a font or an image the page
-   itself pulls from a CDN, which the user never chose and cannot see. Brand
-   typefaces are the common case: a foundry CDN serves the page's CSS with
-   `Access-Control-Allow-Origin` and the .woff2 beside it WITHOUT one, so the
-   face reads fine on screen and cannot be embedded — the export silently drops
-   to a system fallback, which on air is a wrong-looking graphic rather than an
-   obviously broken one.
-
-   Direct is always tried first (faster, and it is most of the time enough).
-   The relay is only ever a repair for something already lost, so a user who
-   left the box unticked still gets nothing routed that would have worked. */
+/* Resource repairs follow the same explicit relay setting as a source image. */
 async function fetchAsset(url, opts){
-  const via = proxied(url);
-  const tries = via ? [via, url] : [url];
   let last = null;
-  for (const u of tries) {
-    try { const r = await fetch(u, opts); if (r.ok) return r; last = r; } catch (e) { last = null; }
-  }
-  /* Nothing direct worked. If the relay was not already in the list, it is
-     worth one attempt — it reads the bytes server-side, where CORS does not
-     apply at all. */
-  if (!via && AG.RELAY) {
+  try { last = await fetch(url, opts); if (last.ok) return last; } catch (_) {}
+  const via = proxied(url);
+  if (via) {
     try {
-      const r = await fetch(throughRelay(AG.RELAY, url), opts);
+      const r = await fetchRelay(via, opts);
       if (r.ok) return r;
     } catch (_) {}
   }
@@ -2048,15 +2031,10 @@ async function collectFontFaces(doc, baseUrl, note){
     let rules = null;
     try { rules = sheet.cssRules; }
     catch (_) {
-      /* Cross-origin: the browser hides the RULES, but the bytes are still
-         fetchable — and through the relay they are fetchable even from a host
-         that sends no CORS header at all. Giving up here meant a broadcast
-         graphic exported in a system fallback instead of its brand typeface,
-         which on air is a defect rather than a cosmetic difference. */
+      /* Cross-origin stylesheets may still allow a direct fetch of the CSS. */
       const href = sheet.href;
-      const via  = href ? (proxied(href) || href) : null;
       let recovered = 0;
-      if (via) {
+      if (href) {
         try {
           const r = await fetchAsset(href, { mode:'cors', credentials:'omit', cache:'no-store' });
           if (r && r.ok) {
@@ -3640,17 +3618,23 @@ function bindControls(){
 
   on($('#quality'), 'input', e => { S.opts.quality = parseInt(e.target.value, 10) / 100; syncLabels(); saveOpts(); });
   on($('#filename'), 'change', e => { S.opts.filename = e.target.value.trim() || '{name}_{w}x{h}'; saveOpts(); });
-  on($('#proxy'), 'change', e => { S.opts.proxy = e.target.value.trim(); saveOpts(); });
-  /* Ticking the box is the whole action. It fills the field with the relay so
-     the route is visible rather than implied, and re-grabs immediately — the
-     old handler only recorded the flag, leaving someone who had just been told
-     to "switch on a CORS proxy" staring at an unchanged error. */
-  on($('#useProxy'), 'change', e => {
-    S.opts.useProxy = e.target.checked;
-    if (e.target.checked && !(S.opts.proxy || '').trim()) S.opts.proxy = AG.RELAY;
+  on($('#proxy'), 'change', e => {
+    const value = e.target.value.trim();
+    if (value !== S.opts.proxy) S.opts.useProxy = false;
+    S.opts.proxy = value;
     saveOpts(); syncControls();
+  });
+  on($('#useProxy'), 'change', e => {
+    const requested = e.target.checked;
+    S.opts.useProxy = requested && !!configuredRelay(S.opts.proxy);
+    saveOpts(); syncControls();
+    if (requested && !S.opts.useProxy) {
+      toast('Add your relay address', 'Enter an HTTPS relay you control, or a relay running on this computer.', 'warn');
+      $('#proxy').focus();
+      return;
+    }
     const u = ($('#url').value || '').trim() || (S.source && S.source.url);
-    if (e.target.checked && u) grabUrl(u).catch(showError);
+    if (S.opts.useProxy && u) grabUrl(u).catch(showError);
   });
 
   on($('#resetKey'), 'click', () => {
@@ -3710,6 +3694,10 @@ const gcd = (a, b) => b ? gcd(b, a % b) : (a || 1);
 
 function syncControls(){
   const o = S.opts;
+  if (o.useProxy && !configuredRelay(o.proxy)) {
+    o.useProxy = false;
+    saveOpts();
+  }
   /* An unsized <canvas> is 300x150 by default, and #cvBg paints a checkerboard
      into it — so before anything is loaded the stack sat in the top-left corner
      as a small checkered rectangle poking out from under the empty state. It
@@ -3764,7 +3752,7 @@ async function grabUrl(raw){
   $('#grab').disabled = true;
   try {
     const src = await loadFromUrl(raw);
-    pushRecent(src.url || raw);
+    if (src.via === 'direct') pushRecent(src.url);
     await setSource(src);
     toast('Grabbed', `${src.kind === 'dom' ? 'HTML template' : src.kind === 'vector' ? 'Vector' : 'Bitmap'} · ${bytes(src.bytes)}${src.via === 'proxy' ? ' · via proxy' : ''}`, 'ok');
   } catch (e) { showError(e); }
@@ -4232,13 +4220,14 @@ function renderUserPresets(){
 }
 
 function copyPermalink(){
-  const payload = { u: S.source && S.source.url ? S.source.url : ($('#url').value || ''), o: S.opts };
+  const { proxy, useProxy, ...shareable } = S.opts;
+  const payload = { u: S.source && S.source.url ? S.source.url : ($('#url').value || ''), o: shareable };
   const hash = '#s=' + btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
   const link = location.origin + location.pathname + hash;
   history.replaceState(null, '', hash);
   const fallback = () => { toast('Link ready', `Copy it from the address bar — the clipboard was refused.<br><code>${link.slice(0, 90)}…</code>`); };
   if (navigator.clipboard && navigator.clipboard.writeText)
-    navigator.clipboard.writeText(link).then(() => toast('Link copied', 'It carries the source and every setting.', 'ok'), fallback);
+    navigator.clipboard.writeText(link).then(() => toast('Link copied', 'It carries the source and capture settings.', 'ok'), fallback);
   else fallback();
 }
 
@@ -4247,7 +4236,10 @@ function readPermalink(){
   if (!m) return false;
   try {
     const p = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
-    if (p.o) Object.assign(S.opts, p.o);
+    if (p.o) {
+      const { proxy, useProxy, ...shareable } = p.o;
+      Object.assign(S.opts, shareable);
+    }
     syncControls();
     if (p.u) { $('#url').value = p.u; grabUrl(p.u); return true; }
   } catch (_) { toast('That link is damaged', 'The settings in the address could not be read.', 'err'); }
@@ -4258,6 +4250,10 @@ function readPermalink(){
 const RECENT_KEY = 'alphagrab.recent.v1';
 function pushRecent(u){
   if (!u) return;
+  try {
+    const url = new URL(u);
+    if (!/^https?:$/.test(url.protocol) || url.search || url.hash || url.username || url.password) return;
+  } catch (_) { return; }
   let list = [];
   try { list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch (_) {}
   list = [u, ...list.filter(x => x !== u)].slice(0, 8);
@@ -4586,27 +4582,20 @@ async function grabAll(){
   toast('Grabbed', `${ok} of ${LIVE.list.length} instances exported.`, ok ? 'ok' : 'warn');
 }
 
-/* The one-click way out of a CORS refusal. Turning the relay on is a real
-   decision — it routes the URL through a server we run — so it is offered here,
-   in the moment it would help, with what it means said in the same breath, and
-   never switched on quietly. */
+/* Open the settings without selecting a relay or routing the source. */
 function addRelayAction(t){
   if (!t) return;
-  /* Hold this one open. It is the only route past a CORS refusal, and a nine
-     second life on it is the difference between a tool that works and one that
-     "still gets blocked". */
   if (t.stick) t.stick();
   const row = el('div', { style: { marginTop: '9px', display: 'flex', gap: '8px', alignItems: 'center' } });
-  const go = el('button', { className: 'btn primary sm', textContent: 'Use the relay' });
-  const why = el('span', { style: { fontSize: '11px', color: 'var(--ink-3)' }, textContent: 'routes this URL through our server' });
-  on(go, 'click', async () => {
-    S.opts.proxy = AG.RELAY; S.opts.useProxy = true; saveOpts(); syncControls();
+  const go = el('button', { className: 'btn primary sm', textContent: 'Open relay settings' });
+  on(go, 'click', () => {
     t.remove();
-    const url = ($('#url').value || '').trim() || (S.source && S.source.url);
-    if (url) { try { await grabUrl(url); } catch (err) { showError(err); } }
-    else toast('Relay on', 'Press Grab again.', 'ok');
+    document.body.classList.remove('no-rail');
+    setUiMode('full');
+    $('#pSource').open = true;
+    $('#proxy').focus();
   });
-  row.append(go, why);
+  row.append(go);
   t.append(row);
 }
 
