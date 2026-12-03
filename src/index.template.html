@@ -69,7 +69,7 @@
         </svg>
       </div>
       <h2>Paste the link to your graphic</h2>
-      <p>The output URL from your graphics system — Flowics, Singular, a CasparCG template, or any page at all — into the bar at the top, then press <b>Grab</b>.</p>
+      <p>Paste a CORS-enabled image or trusted HTML template URL into the bar at the top, then press <b>Grab</b>. You can also open a local file.</p>
     </div>
 
     <div class="intro-slide" data-slide="3">
@@ -79,11 +79,11 @@
           <rect x="14" y="20" width="4" height="70" fill="#e0464a"/>
           <text x="30" y="44" fill="#fff" font-size="12" font-weight="700" font-family="Helvetica,Arial">Blocked by CORS</text>
           <rect x="30" y="56" width="92" height="22" rx="6" fill="#ffb020"/>
-          <text x="41" y="71" fill="#0b0e12" font-size="11" font-weight="700" font-family="Helvetica,Arial">Use the relay</text>
+          <text x="41" y="71" fill="#0b0e12" font-size="11" font-weight="700" font-family="Helvetica,Arial">Relay settings</text>
         </svg>
       </div>
       <h2>If the host refuses, press one button</h2>
-      <p>Most graphics platforms will not let a browser read their pixels. That is their setting, not a fault here — so the error carries a <b>Use the relay</b> button that fetches it for you. Press it once and it is remembered.</p>
+      <p>If a host blocks the browser from reading an image, open a local file or use <b>Relay settings</b> to connect your own image relay.</p>
     </div>
 
     <div class="intro-slide" data-slide="4">
@@ -205,9 +205,9 @@
       </div>
 
       <div class="field">
-        <label class="check"><input type="checkbox" id="useProxy"> Fetch through a relay</label>
-        <input type="text" id="proxy" spellcheck="false" placeholder="uses the Knight relay — or paste your own https://proxy.example/{url}">
-        <p class="hint">Turn this on when a server refuses to share its pixels with a browser. Left blank it uses <b>the relay we run</b>, which is enough for Flowics, Singular and most graphics hosts. Paste your own to route it elsewhere — <code>{url}</code> is replaced with the encoded address. Anything routed through a relay is visible to whoever runs it.</p>
+        <label class="check"><input type="checkbox" id="useProxy"> Use my relay when a direct fetch fails</label>
+        <input type="text" id="proxy" spellcheck="false" aria-label="Relay URL" placeholder="https://proxy.example/{url}">
+        <p class="hint">Enter a relay you control and enable it for image URLs and template assets. <code>{url}</code> is replaced with the encoded address. The relay operator can see the full address sent to it.</p>
       </div>
 
       <div class="field" id="recentWrap" hidden>
@@ -529,7 +529,7 @@
     <section>
       <h3>Honest limits — read this once</h3>
       <ul>
-        <li><b>CORS.</b> A browser may only read pixels a server agrees to share. If a host does not send <code>Access-Control-Allow-Origin</code>, AlphaGrab says so plainly instead of exporting an empty frame. Drop the file in, or route it through a proxy you run.</li>
+        <li><b>CORS.</b> A browser may only read pixels a server agrees to share. If a host blocks access, open a local file or use a relay you control for image URLs.</li>
         <li><b>HTML templates.</b> The page really runs — its scripts execute in a same-origin frame — and the settled DOM is then repainted as native SVG, so the frame is <i>vector</i> and scales to 8K without a single enlarged pixel. Boxes, gradients, borders, radii, opacity, images, inline SVG and text all survive with their layout intact. Box shadows, CSS filters, blend modes, clipping and rotate/scale transforms do not, and every one that is actually present is named in a warning rather than quietly dropped. Assets from servers without CORS cannot be embedded and are reported as missing. Anything painted after the settle delay is not in the frame.</li>
         <li><b>Upscaling.</b> Vectors and HTML are rendered natively at the size you ask for, so 8K is genuinely 8K. A bitmap enlarged past its own resolution is interpolation — AlphaGrab labels it rather than calling it detail.</li>
         <li><b>Canvas ceiling.</b> Browsers differ, and an over-sized canvas fails <i>silently</i> — it reads back empty. AlphaGrab writes and reads a probe pixel at start-up and shows the real ceiling in <b>About</b>.</li>
@@ -573,22 +573,12 @@
       </table>
     </section>
     <section>
-      <h3>Running your own proxy</h3>
-      <p>Anything routed through someone else's proxy is visible to whoever runs it. One file, no dependencies, on the machine you already trust:</p>
-      <pre><code>// cors-proxy.mjs — node cors-proxy.mjs   (then use http://localhost:8787/{url})
-import http from 'node:http';
-http.createServer(async (req, res) => {
-  const target = decodeURIComponent(req.url.slice(1));
-  res.setHeader('access-control-allow-origin', '*');
-  if (!/^https?:\/\//.test(target)) return res.end();
-  const up = await fetch(target);
-  res.setHeader('content-type', up.headers.get('content-type') || 'application/octet-stream');
-  res.end(Buffer.from(await up.arrayBuffer()));
-}).listen(8787);</code></pre>
+      <h3>Using your own relay</h3>
+      <p>Use a trusted HTTPS relay or a relay on this computer that returns the requested image directly and allows AlphaGrab through CORS. Open HTML templates directly from trusted sources or as local files.</p>
     </section>
     <section>
       <h3>Privacy</h3>
-      <p>There is no account and no server. Files never leave the machine — decoding, keying and encoding all happen in this tab. The only request AlphaGrab makes is for the URL you type. Save this page to disk and it keeps working with no network at all.</p>
+      <p>Decoding, keying and encoding happen in this tab. Local file processing works offline. URL sources and templates may request their own assets. A custom relay receives the source or asset address when enabled and needed.</p>
     </section>
   </div>
 </dialog>

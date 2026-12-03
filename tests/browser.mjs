@@ -7,7 +7,9 @@ import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 
 /* Playwright may be local or global. Resolve it explicitly and, if it is not
    here at all, exit 2 — a distinct code, because "skipped" reported as "passed"
@@ -37,7 +39,8 @@ let failed = 0, passed = 0;
 const is = (c, m, extra) => { c ? (passed++, console.log('  \x1b[32m✓\x1b[0m ' + m)) : (failed++, console.log('  \x1b[31m✗ ' + m + (extra ? ' — ' + extra : '') + '\x1b[0m')); };
 const group = m => console.log('\n\x1b[1m' + m + '\x1b[0m');
 
-const launchArgs = { args: ['--no-sandbox', '--allow-file-access-from-files'] };
+const launchArgs = { args: ['--no-sandbox', '--allow-file-access-from-files', '--disable-background-networking'] };
+if (process.env.AG_BROWSER_PATH) launchArgs.executablePath = process.env.AG_BROWSER_PATH;
 let browser;
 try { browser = await chromium.launch(launchArgs); }
 catch (e) {
@@ -46,9 +49,23 @@ catch (e) {
   browser = await chromium.launch({ ...launchArgs, executablePath: local });
 }
 const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+const unexpectedRequests = [];
+if (!process.env.AG_PAGE) {
+  await page.route(/^https?:/, route => {
+    unexpectedRequests.push(new URL(route.request().url()).hostname);
+    return route.abort();
+  });
+}
 const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+
+if (process.argv.includes('--relay-only')) {
+  await testRelayRoutes();
+  await browser.close();
+  console.log(`${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
 
 await page.goto(PAGE);
 await page.waitForFunction(() => window.AG && window.AG.state);
@@ -834,56 +851,149 @@ const quiet = await page.evaluate(async () => {
 });
 is(/empty/i.test(quiet), `an all-transparent clip is reported, not saved quietly: "${quiet.slice(0, 72)}"`);
 
-const corsAction = await page.evaluate(() => {
-  const src = read => read;
-  const e = new AGError('Blocked by CORS', 'd', 'f', 'relay');
-  return { action: e.action, relay: typeof AG.RELAY === 'string' && /^https:\/\//.test(AG.RELAY) };
-});
-is(corsAction.action === 'relay' && corsAction.relay,
-   'a CORS refusal carries a one-click relay action rather than a paragraph of advice');
+await testRelayRoutes();
 
-/* ══════════════ the relay switch is not a lie ══════════════
-   Reported from a live show, 2026-09-14: "the output link puller wouldnt take
-   the flowics output, even with the proxy link box checked."
+async function testRelayRoutes(){
+  group('relay routing is opt-in and fixture requests stay local');
+  const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+  const servers = [];
+  const serveFixture = async handler => {
+    const server = createServer(handler).listen(0, '127.0.0.1');
+    servers.push(server);
+    await once(server, 'listening');
+    return 'http://127.0.0.1:' + server.address().port;
+  };
+  const send = (res, headers, body, status = 200) => { res.writeHead(status, headers); res.end(body); };
+  try {
+    const appFixture = await serveFixture((req, res) =>
+      send(res, { 'content-type': 'text/html; charset=utf-8' }, readFileSync(join(ROOT, 'docs/index.html'))));
+    const retiredRelay = 'https://relay-production-057e.up.railway.app/p/{url}';
+    const imageFixture = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect x="4" y="4" width="56" height="24" fill="red"/></svg>';
+    const relayRequests = [];
+    const sourceRequests = [];
+    const allowCors = { 'access-control-allow-origin': '*' };
+    const svgHeaders = { ...allowCors, 'content-type': 'image/svg+xml' };
+    const sourceOrigin = await serveFixture((req, res) => {
+      const path = new URL(req.url, appFixture).pathname;
+      sourceRequests.push(path);
+      const headers = path === '/direct.svg' || path === '/missing.svg' ? svgHeaders : { 'content-type': 'image/svg+xml' };
+      send(res, headers, imageFixture, path === '/missing.svg' ? 404 : 200);
+    });
+    const relayOrigin = await serveFixture((req, res) => {
+      const target = decodeURIComponent(req.url.slice('/p/'.length));
+      const path = new URL(target).pathname;
+      relayRequests.push({ target, headers: req.headers });
+      if (path === '/html') return send(res, { ...allowCors, 'content-type': 'text/html' },
+        '<!doctype html><body><script>parent.__relayedFixtureRan = true;</script></body>');
+      if (path === '/redirect') return send(res, { ...allowCors, location: sourceOrigin + '/redirect-landed.svg' }, '', 302);
+      if (path === '/large') return send(res, { ...svgHeaders, 'content-length': String(17 * 1024 * 1024) }, imageFixture);
+      if (path === '/missing.svg') return send(res, allowCors, 'missing', 404);
+      send(res, svgHeaders, imageFixture);
+    });
+    await page.route(/^https?:/, route => {
+      const url = new URL(route.request().url());
+      if ([appFixture, sourceOrigin, relayOrigin].includes(url.origin)) return route.continue();
+      unexpectedRequests.push(url.hostname);
+      return route.abort();
+    });
+    await page.context().addCookies([{ name: 'relay-fixture', value: 'present', url: relayOrigin }]);
+    const directImage = sourceOrigin + '/direct.svg';
+    const blockedImage = sourceOrigin + '/blocked.svg?ticket=fixture';
+    const assetUrl = sourceOrigin + '/asset.woff2';
+    const grabFixture = async url => {
+      await page.locator('#url').fill(url);
+      await page.locator('#grab').click();
+      await page.locator('#grab:enabled').waitFor();
+    };
+    const fixtureMessage = value => page.locator('.toast').getByText(value, { exact: true }).last();
+    const toastFixture = async value => {
+      try { await fixtureMessage(value).waitFor({ timeout: 4000 }); }
+      catch (e) { throw new Error(`Missing "${value}". UI messages: ${(await page.locator('.toast').allTextContents()).join(' | ')}`, { cause: e }); }
+    };
+    const fixtureVia = () => page.evaluate(() => AG.state.source.via);
+    const repairAsset = url => page.evaluate(async u => !!(await fetchAsset(u, { mode: 'cors', credentials: 'omit' }))?.ok, url);
 
-   It was true. `proxied()` returned null when the box was ticked and the field
-   was empty, so the request went out unproxied and came back with the SAME CORS
-   error — while the box sat there switched on. The tool's own error text had
-   sent him to that box. A control that reports itself as on and does nothing is
-   the worst failure this codebase can ship. */
-group('a ticked relay box always routes somewhere');
-const relaySwitch = await page.evaluate(() => {
-  const u = 'https://example.com/lower-third.png';
-  const out = {};
-  AG.state.opts.useProxy = false; AG.state.opts.proxy = '';
-  out.offIsNull = proxied(u) === null;
+    await page.goto(appFixture);
+    await page.waitForFunction(() => window.AG && window.AG.state);
+    await page.evaluate(() => {
+      setUiMode('full');
+      document.body.classList.remove('no-rail');
+      $('#pSource').open = true;
+      localStorage.setItem('alphagrab.intro.v1', '1');
+      $('#splash')?.remove();
+      $('#intro').hidden = true;
+      AG.state.opts.useProxy = false; AG.state.opts.proxy = '';
+      syncControls();
+    });
+    await grabFixture(directImage);
+    is(await fixtureVia() === 'direct', 'the normal URL grab renders a CORS-enabled image');
+    await grabFixture(blockedImage);
+    await toastFixture('Blocked by CORS');
+    is(!(await repairAsset(assetUrl)) && relayRequests.length === 0, 'a blocked document and asset send no relay traffic while off');
+    await page.getByRole('button', { name: 'Open relay settings' }).last().click();
+    is(await page.locator('#proxy').evaluate(el => document.activeElement === el) && relayRequests.length === 0,
+       'the failure action opens setup without sending the URL');
+    await page.locator('#useProxy').click();
+    is(!(await page.locator('#useProxy').isChecked()) && await page.locator('#proxy').inputValue() === '',
+       'the switch stays off when there is no relay address');
+    await page.evaluate(old => { Object.assign(AG.state.opts, { proxy: old, useProxy: true }); syncControls(); }, retiredRelay);
+    is(!(await page.locator('#useProxy').isChecked()) && !(await repairAsset(assetUrl)) && relayRequests.length === 0,
+       'an old saved Railway address stays disabled for source and asset requests');
+    await page.evaluate(() => { AG.state.opts.proxy = ''; syncControls(); });
+    await page.locator('#proxy').fill(relayOrigin + '/p/{url}');
+    await page.locator('#useProxy').click();
+    await page.waitForFunction(url => AG.state.source.url === url && AG.state.source.via === 'proxy', blockedImage);
+    is(relayRequests.length === 1 && relayRequests[0].target === blockedImage, 'the enabled custom template triggers the actual image retry');
+    const recent = await page.evaluate(() => JSON.parse(localStorage.getItem('alphagrab.recent.v1') || '[]'));
+    is(recent.includes(directImage) && !recent.includes(blockedImage), 'automatic history keeps public direct media and skips the relayed URL');
+    is(!relayRequests[0].headers.cookie && !relayRequests[0].headers.referer && !relayRequests[0].headers.authorization,
+       'the browser sends no cookies, source-page referrer or authorization header to the relay');
+    is(await repairAsset(assetUrl) && relayRequests.at(-1).target === assetUrl, 'the same explicit setting covers failed asset fetches');
+    const relayCount = relayRequests.length;
+    await grabFixture(directImage);
+    is(await fixtureVia() === 'direct' && relayRequests.length === relayCount, 'an enabled relay still leaves a successful direct grab direct');
 
-  AG.state.opts.useProxy = true;  AG.state.opts.proxy = '';        // Charlie's exact state
-  out.tickedEmpty = proxied(u);
+    await grabFixture(sourceOrigin + '/html');
+    await toastFixture('Relayed HTML cannot be opened');
+    is(!(await page.evaluate(() => window.__relayedFixtureRan)), 'relay-supplied HTML never runs in the capture document');
+    await grabFixture(sourceOrigin + '/redirect');
+    await toastFixture('Your relay could not load this source');
+    is(!sourceRequests.includes('/redirect-landed.svg'), 'a relay redirect is rejected before following its Location');
+    await grabFixture(sourceOrigin + '/large');
+    await toastFixture('Relay image is too large');
+    is(await fixtureVia() === 'direct', 'an oversized relay response does not replace the active image');
+    await grabFixture(sourceOrigin + '/missing.svg');
+    await toastFixture('Server said 404');
+    is(await fixtureMessage('Server said 404').isVisible(), 'the direct readable 404 stays a 404 instead of being relabelled as CORS');
 
-  AG.state.opts.proxy = 'https://my-own.example/{url}';
-  out.tickedCustom = proxied(u);
-
-  AG.state.opts.useProxy = false; AG.state.opts.proxy = '';
-  return out;
-});
-is(relaySwitch.offIsNull, 'unticked still means no relay at all');
-is(typeof relaySwitch.tickedEmpty === 'string' && relaySwitch.tickedEmpty.includes('relay-production'),
-   `ticked with an empty field routes through the relay, not nowhere: ${String(relaySwitch.tickedEmpty).slice(0, 62)}…`);
-is(String(relaySwitch.tickedCustom).startsWith('https://my-own.example/'),
-   'a pasted proxy still wins over the default');
-
-const relayUi = await page.evaluate(async () => {
-  AG.state.opts.useProxy = false; AG.state.opts.proxy = ''; syncControls();
-  const box = document.getElementById('useProxy');
-  box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true }));
-  await new Promise(r => setTimeout(r, 60));
-  const field = document.getElementById('proxy').value;
-  AG.state.opts.useProxy = false; AG.state.opts.proxy = ''; syncControls();
-  return { field, on: true };
-});
-is(relayUi.field.includes('relay-production'),
-   'and ticking it shows the route in the field instead of leaving it blank');
+    await page.locator('#proxy').fill(relayOrigin + '/p/');
+    await page.locator('#proxy').press('Tab');
+    is(!(await page.locator('#useProxy').isChecked()), 'changing the custom relay requires fresh opt-in');
+    await page.locator('#url').fill(blockedImage);
+    await page.locator('#useProxy').click();
+    await page.waitForFunction(() => AG.state.source.via === 'proxy');
+    is(relayRequests.at(-1).target === blockedImage, 'a legacy custom prefix still accepts the URL');
+    await page.locator('#useProxy').click();
+    const disabledCount = relayRequests.length;
+    await page.evaluate(({ source, relay }) => {
+      const payload = { u: source, o: { proxy: relay + '/p/{url}', useProxy: true } };
+      history.replaceState(null, '', '#s=' + btoa(JSON.stringify(payload)));
+      readPermalink();
+      history.replaceState(null, '', location.pathname);
+    }, { source: blockedImage, relay: relayOrigin });
+    await page.locator('#grab:enabled').waitFor();
+    is(!(await page.locator('#useProxy').isChecked()) && relayRequests.length === disabledCount,
+       'turning the switch off or opening a shared link cannot re-enable relay routing');
+    await page.evaluate(() => { AG.state.opts.proxy = ''; syncControls(); });
+    is(unexpectedRequests.length === 0, 'no fixture requested the retired relay or any external host', unexpectedRequests.join(', '));
+  } finally {
+    await page.close();
+    for (const server of servers) {
+      server.closeAllConnections();
+      server.close();
+    }
+  }
+}
 
 /* ══════════════ a graphic that arrives late is still captured ══════════════
    A broadcast template paints from a live feed, so its content lands a second or

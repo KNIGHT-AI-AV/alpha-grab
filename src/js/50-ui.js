@@ -206,17 +206,23 @@ function bindControls(){
 
   on($('#quality'), 'input', e => { S.opts.quality = parseInt(e.target.value, 10) / 100; syncLabels(); saveOpts(); });
   on($('#filename'), 'change', e => { S.opts.filename = e.target.value.trim() || '{name}_{w}x{h}'; saveOpts(); });
-  on($('#proxy'), 'change', e => { S.opts.proxy = e.target.value.trim(); saveOpts(); });
-  /* Ticking the box is the whole action. It fills the field with the relay so
-     the route is visible rather than implied, and re-grabs immediately — the
-     old handler only recorded the flag, leaving someone who had just been told
-     to "switch on a CORS proxy" staring at an unchanged error. */
-  on($('#useProxy'), 'change', e => {
-    S.opts.useProxy = e.target.checked;
-    if (e.target.checked && !(S.opts.proxy || '').trim()) S.opts.proxy = AG.RELAY;
+  on($('#proxy'), 'change', e => {
+    const value = e.target.value.trim();
+    if (value !== S.opts.proxy) S.opts.useProxy = false;
+    S.opts.proxy = value;
     saveOpts(); syncControls();
+  });
+  on($('#useProxy'), 'change', e => {
+    const requested = e.target.checked;
+    S.opts.useProxy = requested && !!configuredRelay(S.opts.proxy);
+    saveOpts(); syncControls();
+    if (requested && !S.opts.useProxy) {
+      toast('Add your relay address', 'Enter an HTTPS relay you control, or a relay running on this computer.', 'warn');
+      $('#proxy').focus();
+      return;
+    }
     const u = ($('#url').value || '').trim() || (S.source && S.source.url);
-    if (e.target.checked && u) grabUrl(u).catch(showError);
+    if (S.opts.useProxy && u) grabUrl(u).catch(showError);
   });
 
   on($('#resetKey'), 'click', () => {
@@ -276,6 +282,10 @@ const gcd = (a, b) => b ? gcd(b, a % b) : (a || 1);
 
 function syncControls(){
   const o = S.opts;
+  if (o.useProxy && !configuredRelay(o.proxy)) {
+    o.useProxy = false;
+    saveOpts();
+  }
   /* An unsized <canvas> is 300x150 by default, and #cvBg paints a checkerboard
      into it — so before anything is loaded the stack sat in the top-left corner
      as a small checkered rectangle poking out from under the empty state. It
@@ -330,7 +340,7 @@ async function grabUrl(raw){
   $('#grab').disabled = true;
   try {
     const src = await loadFromUrl(raw);
-    pushRecent(src.url || raw);
+    if (src.via === 'direct') pushRecent(src.url);
     await setSource(src);
     toast('Grabbed', `${src.kind === 'dom' ? 'HTML template' : src.kind === 'vector' ? 'Vector' : 'Bitmap'} · ${bytes(src.bytes)}${src.via === 'proxy' ? ' · via proxy' : ''}`, 'ok');
   } catch (e) { showError(e); }
@@ -798,13 +808,14 @@ function renderUserPresets(){
 }
 
 function copyPermalink(){
-  const payload = { u: S.source && S.source.url ? S.source.url : ($('#url').value || ''), o: S.opts };
+  const { proxy, useProxy, ...shareable } = S.opts;
+  const payload = { u: S.source && S.source.url ? S.source.url : ($('#url').value || ''), o: shareable };
   const hash = '#s=' + btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
   const link = location.origin + location.pathname + hash;
   history.replaceState(null, '', hash);
   const fallback = () => { toast('Link ready', `Copy it from the address bar — the clipboard was refused.<br><code>${link.slice(0, 90)}…</code>`); };
   if (navigator.clipboard && navigator.clipboard.writeText)
-    navigator.clipboard.writeText(link).then(() => toast('Link copied', 'It carries the source and every setting.', 'ok'), fallback);
+    navigator.clipboard.writeText(link).then(() => toast('Link copied', 'It carries the source and capture settings.', 'ok'), fallback);
   else fallback();
 }
 
@@ -813,7 +824,10 @@ function readPermalink(){
   if (!m) return false;
   try {
     const p = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
-    if (p.o) Object.assign(S.opts, p.o);
+    if (p.o) {
+      const { proxy, useProxy, ...shareable } = p.o;
+      Object.assign(S.opts, shareable);
+    }
     syncControls();
     if (p.u) { $('#url').value = p.u; grabUrl(p.u); return true; }
   } catch (_) { toast('That link is damaged', 'The settings in the address could not be read.', 'err'); }
@@ -824,6 +838,10 @@ function readPermalink(){
 const RECENT_KEY = 'alphagrab.recent.v1';
 function pushRecent(u){
   if (!u) return;
+  try {
+    const url = new URL(u);
+    if (!/^https?:$/.test(url.protocol) || url.search || url.hash || url.username || url.password) return;
+  } catch (_) { return; }
   let list = [];
   try { list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch (_) {}
   list = [u, ...list.filter(x => x !== u)].slice(0, 8);
@@ -1152,27 +1170,20 @@ async function grabAll(){
   toast('Grabbed', `${ok} of ${LIVE.list.length} instances exported.`, ok ? 'ok' : 'warn');
 }
 
-/* The one-click way out of a CORS refusal. Turning the relay on is a real
-   decision — it routes the URL through a server we run — so it is offered here,
-   in the moment it would help, with what it means said in the same breath, and
-   never switched on quietly. */
+/* Open the settings without selecting a relay or routing the source. */
 function addRelayAction(t){
   if (!t) return;
-  /* Hold this one open. It is the only route past a CORS refusal, and a nine
-     second life on it is the difference between a tool that works and one that
-     "still gets blocked". */
   if (t.stick) t.stick();
   const row = el('div', { style: { marginTop: '9px', display: 'flex', gap: '8px', alignItems: 'center' } });
-  const go = el('button', { className: 'btn primary sm', textContent: 'Use the relay' });
-  const why = el('span', { style: { fontSize: '11px', color: 'var(--ink-3)' }, textContent: 'routes this URL through our server' });
-  on(go, 'click', async () => {
-    S.opts.proxy = AG.RELAY; S.opts.useProxy = true; saveOpts(); syncControls();
+  const go = el('button', { className: 'btn primary sm', textContent: 'Open relay settings' });
+  on(go, 'click', () => {
     t.remove();
-    const url = ($('#url').value || '').trim() || (S.source && S.source.url);
-    if (url) { try { await grabUrl(url); } catch (err) { showError(err); } }
-    else toast('Relay on', 'Press Grab again.', 'ok');
+    document.body.classList.remove('no-rail');
+    setUiMode('full');
+    $('#pSource').open = true;
+    $('#proxy').focus();
   });
-  row.append(go, why);
+  row.append(go);
   t.append(row);
 }
 

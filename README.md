@@ -51,12 +51,19 @@ the source is no use to a switcher.
 
 ### When the host refuses to share it
 
-Broadcast graphics platforms serve their viz pages without
-`Access-Control-Allow-Origin`, and they are third parties — nobody using this
-tool can add the header. A CORS refusal carries a one-click **Use the relay**
-button, which fetches through a small server we run. It is **off until you press
-it**: a relay sees every URL routed through it. Rendering, keying and encoding
-still happen in your browser either way.
+A host must grant the browser access to read a cross-origin response. Open a
+local file when a host blocks access. For image URLs and template assets,
+**Open relay settings** opens the controls for an optional relay you provide.
+Enter a trusted HTTPS or local loopback relay and explicitly enable it. The
+relay receives a source or asset URL only after a failed direct fetch. The relay
+can see the full URL it receives. Share links omit relay configuration.
+
+Flowics and Singular output URLs serve interactive browser pages. CORS-enabled
+trusted HTML and local templates can use the existing renderer. Custom relays
+can supply images, with a 16 MiB limit for the primary image. They cannot supply
+HTML templates. A managed reintroduction of these output integrations requires
+an isolated renderer, an operator-approved output origin and path contract,
+and authorized test outputs.
 
 ### It tells you when a clip is worthless
 
@@ -134,7 +141,7 @@ to report the difference:
 - **CORS.** A browser may only read pixels a server agrees to share. When a host does
   not send `Access-Control-Allow-Origin`, AlphaGrab first proves the server is
   reachable, then names CORS as the reason — rather than exporting a blank frame.
-  Drop the file in instead, or route it through a proxy you run yourself.
+  Open a local file or use your own relay for an image URL.
 - **HTML templates.** Boxes, gradients, borders, radii, opacity, images, inline SVG
   and text survive the repaint with their layout intact. Box shadows, CSS filters,
   blend modes, clipping and rotate/scale transforms do not — and each one that is
