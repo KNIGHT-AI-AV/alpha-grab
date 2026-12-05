@@ -490,7 +490,7 @@ body:not(.has-source) #pan{display:none}
   background:#06080bd9;backdrop-filter:blur(6px);animation:splashIn .4s ease both}
 .intro-card{position:relative;width:min(560px,100%);background:var(--panel);border:1px solid var(--line);
   border-radius:16px;box-shadow:var(--shadow);padding:26px 26px 18px}
-.intro-skip{position:absolute;top:14px;right:16px;background:none;border:0;color:var(--ink-3);
+.intro-skip{position:absolute;z-index:1;top:14px;right:16px;background:none;border:0;color:var(--ink-3);
   font-size:12.5px;cursor:pointer;padding:6px 8px;border-radius:6px}
 .intro-skip:hover{color:var(--ink);background:#ffffff10}
 .intro-slide{display:none}
@@ -1069,7 +1069,7 @@ body.simple #toasts{bottom:calc(var(--simple-bar-h, 58px) + 14px)}
     <div class="pbody">
       <dl class="kv">
         <dt>Version</dt><dd>0.7.0</dd>
-        <dt>Build</dt><dd>2026-12-03·dfa11037</dd>
+        <dt>Build</dt><dd>2026-12-05·f58d18f3</dd>
         <dt>Canvas limit</dt><dd id="ceilVal">—</dd>
         <dt>Network</dt><dd>fetch only</dd>
       </dl>
@@ -1161,7 +1161,7 @@ body.simple #toasts{bottom:calc(var(--simple-bar-h, 58px) + 14px)}
 
 const AG = window.AG = {
   VERSION: '0.7.0',
-  BUILD:   '2026-12-03·dfa11037',
+  BUILD:   '2026-12-05·f58d18f3',
 
   /* Advertised limits. tests/guard.mjs pins the marketing copy to these. */
   MAX_DIM: 8192,          // largest side offered by the UI (probe may allow more)
